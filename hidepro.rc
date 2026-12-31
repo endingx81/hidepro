@@ -47,7 +47,7 @@ CAPTION "About HidePro"
 FONT 9, "MS Shell Dlg"
 BEGIN
     ICON            IDI_HIDEPRO,IDC_STATIC,14,14,21,20
-    LTEXT           "HidePro v1.0",IDC_STATIC,42,14,114,8,SS_NOPREFIX
+    LTEXT           "HidePro v1.0.2",IDC_STATIC,42,14,114,8,SS_NOPREFIX
     LTEXT           "Window Hider",IDC_STATIC,42,26,114,8
     LTEXT           "Copyright (C) 2026",IDC_STATIC,42,38,114,8
     DEFPUSHBUTTON   "OK",IDOK,140,59,50,14,WS_GROUP
@@ -145,8 +145,8 @@ BEGIN
 END
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,1,0
- PRODUCTVERSION 1,0,1,0
+ FILEVERSION 1,0,2,0
+ PRODUCTVERSION 1,0,2,0
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -163,11 +163,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "ai-open.kr"
             VALUE "FileDescription", "HidePro"
-            VALUE "FileVersion", "1.0.1.0"
+            VALUE "FileVersion", "1.0.2.0"
             VALUE "InternalName", "HidePro.exe"
             VALUE "OriginalFilename", "HidePro.exe"
             VALUE "ProductName", "HidePro"
-            VALUE "ProductVersion", "1.0.1"
+            VALUE "ProductVersion", "1.0.2"
         END
     END
     BLOCK "VarFileInfo"
