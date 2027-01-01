@@ -3,9 +3,7 @@
 #include "framework.h"
 #include "hidepro.h"
 #include <strsafe.h>
-#include <gdiplus.h>
 #include <dwmapi.h>
-#pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "uxtheme.lib")
 
@@ -48,31 +46,28 @@ HideMethod g_currentHideMethod = HIDE_COMBINED;
 
 
 // ---------------------------------------------------------------------------
-// tailremote panel style theme (values sampled from
-// D:\coding\visualstudio\tailremote\windows\panel\PanelRender.cpp /
-// PanelDraw.cpp / PanelDialogs.cpp light theme, read-only reference).
-// bg #FFFFFF, card #FFFFFF (border/shadow distinguish cards), ink #181B21, muted #707681, line #E8EAEE,
-// accent #347CF3, primary gradient #2D75F0 -> #3A82F6,
-// hover #3078F2 -> #448AFC, pressed #2060D4 -> #286AE0, tint #ECF3FF.
+// clearMax v1.46 design standard (2027-01-01 user-confirmed):
+// white bg, ink #1F2937, muted #6B7280, square corners (radius 0),
+// no shadows (border only), white cards + light border, blue primary,
+// white secondary buttons + light border, blue checkbox, list/edit white,
+// header #F4F5F7. No rounded/pill elements.
 // ---------------------------------------------------------------------------
 namespace theme {
 const COLORREF kBg       = RGB(255, 255, 255);
 const COLORREF kCard     = RGB(255, 255, 255);
-const COLORREF kInk      = RGB(24, 27, 33);
-const COLORREF kMuted    = RGB(112, 118, 129);
-const COLORREF kLine     = RGB(221, 225, 232);
+const COLORREF kInk      = RGB(31, 41, 55);   // #1F2937
+const COLORREF kMuted    = RGB(107, 114, 128); // #6B7280
+const COLORREF kLine     = RGB(229, 231, 235); // #E5E7EB
 const COLORREF kAccent   = RGB(52, 124, 243);
 const COLORREF kTint     = RGB(236, 243, 255);
-const COLORREF kRowAlt   = RGB(248, 249, 251);
-const COLORREF kHeaderBg = RGB(247, 248, 250);
-const COLORREF kShadow   = RGB(233, 235, 239);
+const COLORREF kRowAlt   = RGB(255, 255, 255); // list stays white
+const COLORREF kHeaderBg = RGB(244, 245, 247); // #F4F5F7
 const COLORREF kGood     = RGB(22, 163, 74);
 const COLORREF kWarn     = RGB(217, 119, 6);
 
 HFONT fontTitle = NULL, fontSection = NULL, fontBody = NULL,
       fontButton = NULL, fontMuted = NULL, fontHeader = NULL;
 HBRUSH brushBg = NULL, brushCard = NULL;
-ULONG_PTR gdiplusToken = 0;
 
 int Dpi(HWND h) {
     UINT d = GetDpiForWindow(h);
@@ -89,13 +84,9 @@ HFONT MakeFont(HWND h, int pt10, int weight) {
 }
 
 void Init(HWND hDlg) {
-    if (!gdiplusToken) {
-        Gdiplus::GdiplusStartupInput in;
-        Gdiplus::GdiplusStartup(&gdiplusToken, &in, NULL);
-    }
     if (!fontTitle) {
         fontTitle   = MakeFont(hDlg, 160, FW_SEMIBOLD);
-        fontSection = MakeFont(hDlg, 105, FW_SEMIBOLD);
+        fontSection = MakeFont(hDlg, 90, FW_SEMIBOLD); // small gray section title
         fontBody    = MakeFont(hDlg, 100, FW_NORMAL);
         fontButton  = MakeFont(hDlg, 100, FW_SEMIBOLD);
         fontMuted   = MakeFont(hDlg, 95,  FW_NORMAL);
@@ -103,60 +94,38 @@ void Init(HWND hDlg) {
         brushBg     = CreateSolidBrush(kBg);
         brushCard   = CreateSolidBrush(kCard);
     }
-    // Rounded window corners on Windows 11 (ignored on older builds).
-    int pref = 2; // DWMWCP_ROUND
+    // Square window corners (clearMax v1.46 standard; ignored pre-Win11).
+    int pref = 1; // DWMWCP_DONOTROUND
     DwmSetWindowAttribute(hDlg, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/,
                           &pref, sizeof(pref));
 }
 
-Gdiplus::GraphicsPath* RoundPath(float x, float y, float w, float h, float r) {
-    using namespace Gdiplus;
-    GraphicsPath* p = new GraphicsPath();
-    float d = r * 2.0f;
-    p->AddArc(x, y, d, d, 180, 90);
-    p->AddArc(x + w - d, y, d, d, 270, 90);
-    p->AddArc(x + w - d, y + h - d, d, d, 0, 90);
-    p->AddArc(x, y + h - d, d, d, 90, 90);
-    p->CloseFigure();
-    return p;
-}
-
-Gdiplus::Color C(COLORREF c, BYTE a = 255) {
-    return Gdiplus::Color(a, GetRValue(c), GetGValue(c), GetBValue(c));
-}
-
-// Paint dialog background + white rounded cards. Card rects are in dialog
-// units so they track the .rc layout at any DPI.
+// Paint dialog background + white square cards (border only, no shadow).
+// Double-buffered: compose in memory DC, blit once (no flicker/residue).
+// Card rects are in dialog units so they track the .rc layout at any DPI.
 void PaintCards(HWND hDlg, const RECT* cardsDlu, int count) {
     PAINTSTRUCT ps;
     HDC hdc = BeginPaint(hDlg, &ps);
     RECT rc; GetClientRect(hDlg, &rc);
-    FillRect(hdc, &rc, brushBg);
-    {
-        using namespace Gdiplus;
-        Graphics g(hdc);
-        g.SetSmoothingMode(SmoothingModeHighQuality);
-        g.SetPixelOffsetMode(PixelOffsetModeHalf);
-        g.SetCompositingQuality(CompositingQualityHighQuality);
-        float radius = (float)Scale(hDlg, 14);
-        for (int i = 0; i < count; i++) {
-            RECT r = cardsDlu[i];
-            MapDialogRect(hDlg, &r);
-            float x = (float)r.left + 0.5f, y = (float)r.top + 0.5f;
-            float w = (float)(r.right - r.left) - 1.0f, h = (float)(r.bottom - r.top) - 1.0f;
-            // soft shadow
-            GraphicsPath* sp = RoundPath(x, y + Scale(hDlg, 2), w, h, radius);
-            SolidBrush sb(Color(28, 24, 27, 33));
-            g.FillPath(&sb, sp);
-            delete sp;
-            GraphicsPath* p = RoundPath(x, y, w, h, radius);
-            SolidBrush fb(C(kCard));
-            g.FillPath(&fb, p);
-            Pen pen(C(kLine), 1.0f);
-            g.DrawPath(&pen, p);
-            delete p;
-        }
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+    HBITMAP oldBmp = (HBITMAP)SelectObject(mem, bmp);
+    FillRect(mem, &rc, brushBg);
+    HPEN pen = CreatePen(PS_SOLID, 1, kLine);
+    HPEN oldPen = (HPEN)SelectObject(mem, pen);
+    HBRUSH oldBrush = (HBRUSH)SelectObject(mem, brushCard);
+    for (int i = 0; i < count; i++) {
+        RECT r = cardsDlu[i];
+        MapDialogRect(hDlg, &r);
+        Rectangle(mem, r.left, r.top, r.right, r.bottom);
     }
+    SelectObject(mem, oldBrush);
+    SelectObject(mem, oldPen);
+    DeleteObject(pen);
+    BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, oldBmp);
+    DeleteObject(bmp);
+    DeleteDC(mem);
     EndPaint(hDlg, &ps);
 }
 
@@ -199,56 +168,210 @@ void DrawButton(const DRAWITEMSTRUCT* dis) {
     bool hover = g_hover[h];
     bool primary = IsPrimary((int)dis->CtlID);
 
-    // Background behind the rounded corners is the card (white).
-    FillRect(dis->hDC, &rc, brushCard);
+    // Double-buffer the whole button so hover/press never flickers.
+    HDC mem = CreateCompatibleDC(dis->hDC);
+    HBITMAP bmp = CreateCompatibleBitmap(dis->hDC, rc.right, rc.bottom);
+    HBITMAP oldBmp = (HBITMAP)SelectObject(mem, bmp);
+    FillRect(mem, &rc, brushCard);
 
-    using namespace Gdiplus;
-    Graphics g(dis->hDC);
-    g.SetSmoothingMode(SmoothingModeHighQuality);
-    g.SetPixelOffsetMode(PixelOffsetModeHalf);
-    g.SetCompositingQuality(CompositingQualityHighQuality);
-    float x = (float)rc.left + 0.5f, y = (float)rc.top + 0.5f;
-    float w = (float)(rc.right - rc.left) - 1.0f;
-    float hgt = (float)(rc.bottom - rc.top) - 1.0f;
-    float radius = (float)Scale(h, 8);
-    GraphicsPath* p = RoundPath(x, y, w, hgt, radius);
-
-    COLORREF fg;
+    COLORREF fill, border, fg;
     if (primary) {
-        COLORREF top = disabled ? RGB(165, 190, 235)
-                     : pressed ? RGB(32, 96, 212)
-                     : hover   ? RGB(48, 120, 242) : RGB(45, 117, 240);
-        COLORREF bot = disabled ? RGB(175, 200, 240)
-                     : pressed ? RGB(40, 106, 224)
-                     : hover   ? RGB(66, 138, 252) : RGB(58, 130, 246);
-        LinearGradientBrush br(PointF(x, y), PointF(x, y + hgt), C(top), C(bot));
-        g.FillPath(&br, p);
+        fill = disabled ? RGB(165, 190, 235)
+             : pressed ? RGB(32, 96, 212)
+             : hover   ? RGB(48, 120, 242) : RGB(45, 117, 240);
+        border = fill;
         fg = RGB(255, 255, 255);
     } else {
-        COLORREF fill = disabled ? RGB(244, 245, 248)
-                      : pressed ? RGB(230, 232, 238)
-                      : hover   ? RGB(244, 245, 248) : kCard;
-        SolidBrush br(C(fill));
-        g.FillPath(&br, p);
-        Pen pen(C(focused || hover ? RGB(196, 218, 252) : kLine),
-                focused ? 1.6f : 1.0f);
-        g.DrawPath(&pen, p);
+        fill = disabled ? kHeaderBg
+             : pressed ? RGB(233, 235, 239)
+             : hover   ? kHeaderBg : kCard;
+        border = (focused || hover) ? RGB(147, 197, 253) : kLine;
         fg = disabled ? kMuted : kInk;
     }
-    if (focused && primary) {
-        Pen pen(C(RGB(196, 218, 252)), 1.6f);
-        g.DrawPath(&pen, p);
-    }
-    delete p;
+    HBRUSH br = CreateSolidBrush(fill);
+    HPEN pen = CreatePen(PS_SOLID, focused ? 2 : 1, border);
+    HBRUSH oldBr = (HBRUSH)SelectObject(mem, br);
+    HPEN oldPen = (HPEN)SelectObject(mem, pen);
+    Rectangle(mem, rc.left, rc.top, rc.right, rc.bottom);
+    SelectObject(mem, oldBr);
+    SelectObject(mem, oldPen);
+    DeleteObject(br);
+    DeleteObject(pen);
 
     WCHAR text[128] = { 0 };
     GetWindowTextW(h, text, ARRAYSIZE(text));
-    SetBkMode(dis->hDC, TRANSPARENT);
-    SetTextColor(dis->hDC, fg);
-    HFONT old = (HFONT)SelectObject(dis->hDC, fontButton);
-    DrawTextW(dis->hDC, text, -1, &rc,
+    SetBkMode(mem, TRANSPARENT);
+    SetTextColor(mem, fg);
+    HFONT old = (HFONT)SelectObject(mem, fontButton);
+    DrawTextW(mem, text, -1, &rc,
               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    SelectObject(dis->hDC, old);
+    SelectObject(mem, old);
+    BitBlt(dis->hDC, rc.left, rc.top, rc.right - rc.left,
+           rc.bottom - rc.top, mem, rc.left, rc.top, SRCCOPY);
+    SelectObject(mem, oldBmp);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+}
+
+// Blue square checkbox: native AUTOCHECKBOX behavior/state, custom paint
+// only (square box, blue fill + white check when checked, no rounding).
+LRESULT CALLBACK CheckboxSubclass(HWND h, UINT msg, WPARAM wp, LPARAM lp,
+                                  UINT_PTR, DWORD_PTR) {
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(h, &ps);
+        RECT rc; GetClientRect(h, &rc);
+        HDC mem = CreateCompatibleDC(hdc);
+        HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+        HBITMAP oldBmp = (HBITMAP)SelectObject(mem, bmp);
+        FillRect(mem, &rc, brushBg);
+        bool checked = SendMessage(h, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        bool enabled = IsWindowEnabled(h) != FALSE;
+        int box = Scale(h, 16);
+        int by = (rc.bottom - box) / 2;
+        RECT brc = { 0, by, box, by + box };
+        COLORREF fill = checked ? (enabled ? kAccent : RGB(165, 190, 235))
+                                : kCard;
+        COLORREF border = checked ? fill : RGB(156, 163, 175);
+        HBRUSH br = CreateSolidBrush(fill);
+        HPEN pen = CreatePen(PS_SOLID, 1, border);
+        HBRUSH oldBr = (HBRUSH)SelectObject(mem, br);
+        HPEN oldPen = (HPEN)SelectObject(mem, pen);
+        Rectangle(mem, brc.left, brc.top, brc.right, brc.bottom);
+        SelectObject(mem, oldBr);
+        SelectObject(mem, oldPen);
+        DeleteObject(br);
+        DeleteObject(pen);
+        if (checked) {
+            HPEN cp = CreatePen(PS_SOLID, Scale(h, 2), RGB(255, 255, 255));
+            HPEN ocp = (HPEN)SelectObject(mem, cp);
+            int x0 = brc.left, y0 = brc.top;
+            MoveToEx(mem, x0 + box * 22 / 100, y0 + box * 52 / 100, NULL);
+            LineTo(mem, x0 + box * 42 / 100, y0 + box * 72 / 100);
+            LineTo(mem, x0 + box * 78 / 100, y0 + box * 28 / 100);
+            SelectObject(mem, ocp);
+            DeleteObject(cp);
+        }
+        WCHAR text[128] = { 0 };
+        GetWindowTextW(h, text, ARRAYSIZE(text));
+        RECT tr = rc;
+        tr.left = box + Scale(h, 6);
+        SetBkMode(mem, TRANSPARENT);
+        SetTextColor(mem, enabled ? kInk : kMuted);
+        HFONT old = (HFONT)SelectObject(mem, fontBody);
+        DrawTextW(mem, text, -1, &tr,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(mem, old);
+        if (GetFocus() == h) {
+            RECT fr = rc;
+            fr.left = box + Scale(h, 4);
+            DrawFocusRect(mem, &fr);
+        }
+        BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, oldBmp);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    LRESULT r = DefSubclassProc(h, msg, wp, lp);
+    if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP ||
+        msg == WM_KEYDOWN || msg == WM_KEYUP ||
+        msg == WM_SETFOCUS || msg == WM_KILLFOCUS ||
+        msg == WM_ENABLE || msg == BM_SETCHECK) {
+        InvalidateRect(h, NULL, FALSE);
+    }
+    return r;
+}
+
+
+// ListView header paint. NM_CUSTOMDRAW for SysHeader32 is sent to the
+// ListView (its parent), not to the dialog, so dialog WM_NOTIFY never
+// sees it and the header stayed native white (pixel check: #F4F5F7 = 0).
+// Paint the header directly instead: #F4F5F7 fill, muted semibold text,
+// light separators, double-buffered. Resize/drag still go to the
+// default proc, so column behavior is unchanged.
+LRESULT CALLBACK HeaderSubclass(HWND h, UINT msg, WPARAM wp, LPARAM lp,
+                                UINT_PTR, DWORD_PTR) {
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(h, &ps);
+        RECT rc; GetClientRect(h, &rc);
+        HDC mem = CreateCompatibleDC(hdc);
+        HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+        HBITMAP oldBmp = (HBITMAP)SelectObject(mem, bmp);
+        HBRUSH bg = CreateSolidBrush(kHeaderBg);
+        FillRect(mem, &rc, bg);
+        DeleteObject(bg);
+        HPEN pen = CreatePen(PS_SOLID, 1, kLine);
+        HPEN oldPen = (HPEN)SelectObject(mem, pen);
+        HFONT oldFont = (HFONT)SelectObject(mem, fontHeader);
+        SetBkMode(mem, TRANSPARENT);
+        SetTextColor(mem, kMuted);
+        int count = Header_GetItemCount(h);
+        for (int i = 0; i < count; i++) {
+            RECT ir;
+            if (!Header_GetItemRect(h, i, &ir)) continue;
+            WCHAR text[128] = { 0 };
+            HDITEM hdi = { 0 };
+            hdi.mask = HDI_TEXT;
+            hdi.pszText = text;
+            hdi.cchTextMax = ARRAYSIZE(text);
+            Header_GetItem(h, i, &hdi);
+            RECT tr = ir;
+            tr.left += Scale(h, 8);
+            DrawTextW(mem, text, -1, &tr,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
+                      DT_END_ELLIPSIS);
+            MoveToEx(mem, ir.right - 1, ir.top, NULL);
+            LineTo(mem, ir.right - 1, ir.bottom);
+        }
+        MoveToEx(mem, rc.left, rc.bottom - 1, NULL);
+        LineTo(mem, rc.right, rc.bottom - 1);
+        SelectObject(mem, oldFont);
+        SelectObject(mem, oldPen);
+        DeleteObject(pen);
+        BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, oldBmp);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    LRESULT r = DefSubclassProc(h, msg, wp, lp);
+    if (msg == WM_SIZE || msg == HDM_SETITEMW || msg == HDM_LAYOUT) {
+        InvalidateRect(h, NULL, FALSE);
+    }
+    return r;
+}
+
+// Vertically center edit text. A single-line EDIT ignores the
+// EM_SETRECT top, so the filter box is ES_MULTILINE (see .rc) and the
+// text rect top is offset by (client height - line height) / 2.
+void CenterEditText(HWND h) {
+    RECT rc; GetClientRect(h, &rc);
+    HDC hdc = GetDC(h);
+    HFONT old = (HFONT)SelectObject(hdc, fontBody);
+    TEXTMETRICW tm = { 0 };
+    GetTextMetricsW(hdc, &tm);
+    SelectObject(hdc, old);
+    ReleaseDC(h, hdc);
+    int top = (rc.bottom - tm.tmHeight) / 2;
+    if (top < 0) top = 0;
+    RECT tr = { Scale(h, 4), top, rc.right - Scale(h, 4), rc.bottom };
+    SendMessage(h, EM_SETRECT, TRUE, (LPARAM)&tr);
+}
+
+LRESULT CALLBACK EditSubclass(HWND h, UINT msg, WPARAM wp, LPARAM lp,
+                              UINT_PTR, DWORD_PTR) {
+    if (msg == WM_CHAR && (wp == L'\r' || wp == L'\n')) {
+        return 0; // filter is one line; never insert a newline
+    }
+    LRESULT r = DefSubclassProc(h, msg, wp, lp);
+    if (msg == WM_SIZE) CenterEditText(h);
+    return r;
 }
 
 BOOL CALLBACK ApplyChild(HWND h, LPARAM) {
@@ -260,7 +383,8 @@ BOOL CALLBACK ApplyChild(HWND h, LPARAM) {
         if (style & BS_OWNERDRAW) {
             SetWindowSubclass(h, ButtonSubclass, 1, 0);
             SendMessage(h, WM_SETFONT, (WPARAM)fontButton, TRUE);
-        } else { // checkbox
+        } else { // checkbox: blue square custom paint, native behavior
+            SetWindowSubclass(h, CheckboxSubclass, 2, 0);
             SendMessage(h, WM_SETFONT, (WPARAM)fontBody, TRUE);
         }
     } else if (_wcsicmp(cls, L"Static") == 0) {
@@ -280,9 +404,12 @@ BOOL CALLBACK ApplyChild(HWND h, LPARAM) {
             SendMessage(hdr, WM_SETFONT, (WPARAM)fontHeader, TRUE);
             LONG hs = GetWindowLong(hdr, GWL_STYLE);
             SetWindowLong(hdr, GWL_STYLE, hs & ~HDS_HOTTRACK & ~HDS_BUTTONS);
+            SetWindowSubclass(hdr, HeaderSubclass, 3, 0);
         }
     } else if (_wcsicmp(cls, L"Edit") == 0) {
         SendMessage(h, WM_SETFONT, (WPARAM)fontBody, TRUE);
+        SetWindowSubclass(h, EditSubclass, 4, 0);
+        CenterEditText(h);
     }
     return TRUE;
 }
@@ -302,7 +429,9 @@ bool CtlColor(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp, INT_PTR& result) {
                        id == IDC_LBL_SECTION3 || id == IDC_LBL_MUTED_CARD ||
                        id == IDC_LBL_MUTED_CARD2 || id == IDC_STATIC ||
                        id == IDC_ICON_CARD);
-        bool muted = (id == IDC_LBL_SUBTITLE || id == IDC_LBL_MUTED_BG ||
+        bool muted = (id == IDC_LBL_SECTION || id == IDC_LBL_SECTION2 ||
+                      id == IDC_LBL_SECTION3 ||
+                      id == IDC_LBL_SUBTITLE || id == IDC_LBL_MUTED_BG ||
                       id == IDC_LBL_MUTED_CARD || id == IDC_LBL_MUTED_CARD2 ||
                       id == IDC_STATIC_STATUS);
         SetBkMode(hdc, TRANSPARENT);
