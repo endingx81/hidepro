@@ -226,7 +226,8 @@ LRESULT CALLBACK CheckboxSubclass(HWND h, UINT msg, WPARAM wp, LPARAM lp,
         HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
         HBITMAP oldBmp = (HBITMAP)SelectObject(mem, bmp);
         FillRect(mem, &rc, brushBg);
-        bool checked = SendMessage(h, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        LRESULT state = SendMessage(h, BM_GETCHECK, 0, 0);
+        bool checked = state == BST_CHECKED || state == BST_INDETERMINATE;
         bool enabled = IsWindowEnabled(h) != FALSE;
         int box = Scale(h, 16);
         int by = (rc.bottom - box) / 2;
@@ -244,14 +245,26 @@ LRESULT CALLBACK CheckboxSubclass(HWND h, UINT msg, WPARAM wp, LPARAM lp,
         DeleteObject(br);
         DeleteObject(pen);
         if (checked) {
-            HPEN cp = CreatePen(PS_SOLID, Scale(h, 2), RGB(255, 255, 255));
-            HPEN ocp = (HPEN)SelectObject(mem, cp);
-            int x0 = brc.left, y0 = brc.top;
-            MoveToEx(mem, x0 + box * 22 / 100, y0 + box * 52 / 100, NULL);
-            LineTo(mem, x0 + box * 42 / 100, y0 + box * 72 / 100);
-            LineTo(mem, x0 + box * 78 / 100, y0 + box * 28 / 100);
-            SelectObject(mem, ocp);
-            DeleteObject(cp);
+            // Check mark: Windows glyph (Segoe MDL2 Assets
+            // CheckMark U+E73E), not a hand-drawn polyline.
+            HFONT glyphFont = CreateFontW(-box, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                          CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                          DEFAULT_PITCH | FF_DONTCARE,
+                                          L"Segoe MDL2 Assets");
+            if (glyphFont) {
+                HGDIOBJ oldFont = SelectObject(mem, glyphFont);
+                int oldBk = SetBkMode(mem, TRANSPARENT);
+                COLORREF oldColor = SetTextColor(mem, RGB(255, 255, 255));
+                const wchar_t* glyph = state == BST_CHECKED ? L"\uE73E" : L"\uE73C";
+                RECT glyphRc = brc;
+                DrawTextW(mem, glyph, 1, &glyphRc,
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                SetTextColor(mem, oldColor);
+                SetBkMode(mem, oldBk);
+                SelectObject(mem, oldFont);
+                DeleteObject(glyphFont);
+            }
         }
         WCHAR text[128] = { 0 };
         GetWindowTextW(h, text, ARRAYSIZE(text));

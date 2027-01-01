@@ -48,7 +48,7 @@ FONT 9, "Segoe UI"
 BEGIN
     ICON            IDI_HIDEPRO,IDC_ICON_CARD,24,24,24,24
     LTEXT           "HidePro",IDC_LBL_TITLE,60,22,180,18,SS_NOPREFIX
-    LTEXT           "Version 1.0.5",IDC_LBL_MUTED_CARD,60,42,180,12
+    LTEXT           "Version 1.0.6",IDC_LBL_MUTED_CARD,60,42,180,12
     LTEXT           "Window Hider - hide windows to the system tray.",IDC_STATIC,24,78,272,24
     LTEXT           "Copyright (C) 2026 ai-open.kr",IDC_LBL_MUTED_CARD2,24,106,272,12
     CONTROL         "OK",IDOK,"Button",BS_OWNERDRAW | WS_TABSTOP,224,140,80,22
@@ -150,8 +150,8 @@ BEGIN
 END
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,5,0
- PRODUCTVERSION 1,0,5,0
+ FILEVERSION 1,0,6,0
+ PRODUCTVERSION 1,0,6,0
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -168,11 +168,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "ai-open.kr"
             VALUE "FileDescription", "HidePro"
-            VALUE "FileVersion", "1.0.5.0"
+            VALUE "FileVersion", "1.0.6.0"
             VALUE "InternalName", "HidePro.exe"
             VALUE "OriginalFilename", "HidePro.exe"
             VALUE "ProductName", "HidePro"
-            VALUE "ProductVersion", "1.0.5"
+            VALUE "ProductVersion", "1.0.6"
         END
     END
     BLOCK "VarFileInfo"

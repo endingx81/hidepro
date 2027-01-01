@@ -128,3 +128,7 @@ AI 에이전트(당신)가 개발 중 **실제로 저질렀던 치명적인 실�
 - **캡처 검증 주의 — 이 앱은 관리자 권한(`requireAdministrator`)이다:** 비관리자 DesktopMCP의 클릭·키·`WM_COMMAND` PostMessage는 UIPI에 막혀 버튼이 안 먹는다(트레이 `WM_USER+1` 더블클릭 메시지만 통과). 격리 복사본(`D:\tmp\hidepro-test\`) 캡처 시 명령 전송은 SSH(관리자 토큰)로 만든 작업 스케줄러 `/rl HIGHEST /it` 헬퍼로 보내고, 끝나면 헬퍼 작업·테스트 복사본을 지운다. 사용자 실제 HidePro와 경로로 구분해 테스트 복사본만 종료한다.
 - **배포 주의 — `deploy_programs.ps1` stale-clean:** 스크립트 목록에 없는 `programs/downloads` 파일은 다음 배포 때 서버에서 지워진다(2027-01-01 HidePro·EasyCapture·DesktopMCP·NotiRelay·DroidPod 파일이 실제로 사라져 다운로드가 index.html 폴백을 반환했다). HidePro는 스크립트에 등록해 뒀으니(버전은 hidepro.rc ProductVersion, 카드·versions.json 자동 갱신), 수동 등록 프로그램은 반드시 스크립트에도 넣거나 배포 후 라이브 파일 크기·해시를 확인할 것.
 - 검증: 격리 복사본 메인/Process/Title/About 캡처, 입력칸 확대 캡처, 호버 on/off 잔상 없음, 체크박스 파란 체크, 픽셀 샘플링(헤더 #F4F5F7, 카드 테두리 #E5E7EB, 주요 버튼 #2D75F0). 설치·실기 확인은 사용자 몫.
+
+## v1.0.6 체크박스 체크 글리프 교체 (2027-01-02)
+- 파란 채움 유지, 손으로 그린 흰 체크 선을 Segoe MDL2 Assets 체크 글리프 U+E73E(흰색·중앙·ClearType)로 교체. 중간 상태(BST_INDETERMINATE)는 U+E73C. 더블 버퍼링 등 렌더링 보호 유지, 기능·레이아웃 무변경.
+- 검증: Release x64 빌드, 격리 복사본(D:\tmp\hidepro-check-test) 실앱 캡처+확대본으로 체크 모양 직접 확인. 패키징 opt-in 아님(-Register 없음). Setup 755,394 bytes SHA256 2125dccd..., zip 524,834 bytes c16592c4.... programs 배포(최신 index/versions 병합, 구버전 삭제, chmod 644, 라이브 200·크기·해시 확인). 설치·실기 확인은 사용자 몫.
