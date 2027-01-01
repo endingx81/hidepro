@@ -3,6 +3,11 @@
 #include "framework.h"
 #include "hidepro.h"
 #include <strsafe.h>
+#include <gdiplus.h>
+#include <dwmapi.h>
+#pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "uxtheme.lib")
 
 #define MAX_LOADSTRING 100
 #define CONFIG_FILE L"hidepro.ini"
@@ -40,6 +45,359 @@ HCURSOR g_hCrossCursor = NULL;
 UINT_PTR g_timerID = 0;
 UINT_PTR g_findTimerID = 0;
 HideMethod g_currentHideMethod = HIDE_COMBINED;
+
+
+// ---------------------------------------------------------------------------
+// tailremote panel style theme (values sampled from
+// D:\coding\visualstudio\tailremote\windows\panel\PanelRender.cpp /
+// PanelDraw.cpp / PanelDialogs.cpp light theme, read-only reference).
+// bg #FAFAFC, card #FFFFFF, ink #181B21, muted #707681, line #E8EAEE,
+// accent #347CF3, primary gradient #2D75F0 -> #3A82F6,
+// hover #3078F2 -> #448AFC, pressed #2060D4 -> #286AE0, tint #ECF3FF.
+// ---------------------------------------------------------------------------
+namespace theme {
+const COLORREF kBg       = RGB(250, 250, 252);
+const COLORREF kCard     = RGB(255, 255, 255);
+const COLORREF kInk      = RGB(24, 27, 33);
+const COLORREF kMuted    = RGB(112, 118, 129);
+const COLORREF kLine     = RGB(232, 234, 238);
+const COLORREF kAccent   = RGB(52, 124, 243);
+const COLORREF kTint     = RGB(236, 243, 255);
+const COLORREF kRowAlt   = RGB(248, 249, 251);
+const COLORREF kHeaderBg = RGB(247, 248, 250);
+const COLORREF kShadow   = RGB(233, 235, 239);
+const COLORREF kGood     = RGB(22, 163, 74);
+const COLORREF kWarn     = RGB(217, 119, 6);
+
+HFONT fontTitle = NULL, fontSection = NULL, fontBody = NULL,
+      fontButton = NULL, fontMuted = NULL, fontHeader = NULL;
+HBRUSH brushBg = NULL, brushCard = NULL;
+ULONG_PTR gdiplusToken = 0;
+
+int Dpi(HWND h) {
+    UINT d = GetDpiForWindow(h);
+    return d ? (int)d : 96;
+}
+int Scale(HWND h, int v) { return MulDiv(v, Dpi(h), 96); }
+
+HFONT MakeFont(HWND h, int pt10, int weight) {
+    // pt10 = point size * 10 (e.g. 105 = 10.5pt)
+    int height = -MulDiv(pt10, Dpi(h), 720);
+    return CreateFontW(height, 0, 0, 0, weight, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+}
+
+void Init(HWND hDlg) {
+    if (!gdiplusToken) {
+        Gdiplus::GdiplusStartupInput in;
+        Gdiplus::GdiplusStartup(&gdiplusToken, &in, NULL);
+    }
+    if (!fontTitle) {
+        fontTitle   = MakeFont(hDlg, 160, FW_SEMIBOLD);
+        fontSection = MakeFont(hDlg, 105, FW_SEMIBOLD);
+        fontBody    = MakeFont(hDlg, 100, FW_NORMAL);
+        fontButton  = MakeFont(hDlg, 100, FW_SEMIBOLD);
+        fontMuted   = MakeFont(hDlg, 95,  FW_NORMAL);
+        fontHeader  = MakeFont(hDlg, 90,  FW_SEMIBOLD);
+        brushBg     = CreateSolidBrush(kBg);
+        brushCard   = CreateSolidBrush(kCard);
+    }
+    // Rounded window corners on Windows 11 (ignored on older builds).
+    int pref = 2; // DWMWCP_ROUND
+    DwmSetWindowAttribute(hDlg, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/,
+                          &pref, sizeof(pref));
+}
+
+Gdiplus::GraphicsPath* RoundPath(float x, float y, float w, float h, float r) {
+    using namespace Gdiplus;
+    GraphicsPath* p = new GraphicsPath();
+    float d = r * 2.0f;
+    p->AddArc(x, y, d, d, 180, 90);
+    p->AddArc(x + w - d, y, d, d, 270, 90);
+    p->AddArc(x + w - d, y + h - d, d, d, 0, 90);
+    p->AddArc(x, y + h - d, d, d, 90, 90);
+    p->CloseFigure();
+    return p;
+}
+
+Gdiplus::Color C(COLORREF c, BYTE a = 255) {
+    return Gdiplus::Color(a, GetRValue(c), GetGValue(c), GetBValue(c));
+}
+
+// Paint dialog background + white rounded cards. Card rects are in dialog
+// units so they track the .rc layout at any DPI.
+void PaintCards(HWND hDlg, const RECT* cardsDlu, int count) {
+    PAINTSTRUCT ps;
+    HDC hdc = BeginPaint(hDlg, &ps);
+    RECT rc; GetClientRect(hDlg, &rc);
+    FillRect(hdc, &rc, brushBg);
+    {
+        using namespace Gdiplus;
+        Graphics g(hdc);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        float radius = (float)Scale(hDlg, 14);
+        for (int i = 0; i < count; i++) {
+            RECT r = cardsDlu[i];
+            MapDialogRect(hDlg, &r);
+            float x = (float)r.left, y = (float)r.top;
+            float w = (float)(r.right - r.left), h = (float)(r.bottom - r.top);
+            // soft shadow
+            GraphicsPath* sp = RoundPath(x, y + Scale(hDlg, 2), w, h, radius);
+            SolidBrush sb(C(kShadow));
+            g.FillPath(&sb, sp);
+            delete sp;
+            GraphicsPath* p = RoundPath(x, y, w, h, radius);
+            SolidBrush fb(C(kCard));
+            g.FillPath(&fb, p);
+            Pen pen(C(kLine), 1.0f);
+            g.DrawPath(&pen, p);
+            delete p;
+        }
+    }
+    EndPaint(hDlg, &ps);
+}
+
+bool IsPrimary(int id) {
+    return id == IDC_BTN_HIDE_ALL || id == IDOK;
+}
+
+std::map<HWND, bool> g_hover;
+
+LRESULT CALLBACK ButtonSubclass(HWND h, UINT msg, WPARAM wp, LPARAM lp,
+                                UINT_PTR, DWORD_PTR) {
+    if (msg == WM_MOUSEMOVE) {
+        if (!g_hover[h]) {
+            g_hover[h] = true;
+            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, h, 0 };
+            TrackMouseEvent(&tme);
+            InvalidateRect(h, NULL, FALSE);
+        }
+    } else if (msg == WM_MOUSELEAVE) {
+        g_hover[h] = false;
+        InvalidateRect(h, NULL, FALSE);
+    } else if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP ||
+               msg == WM_SETFOCUS || msg == WM_KILLFOCUS ||
+               msg == WM_ENABLE) {
+        LRESULT r = DefSubclassProc(h, msg, wp, lp);
+        InvalidateRect(h, NULL, FALSE);
+        return r;
+    } else if (msg == WM_DESTROY) {
+        g_hover.erase(h);
+    }
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
+void DrawButton(const DRAWITEMSTRUCT* dis) {
+    HWND h = dis->hwndItem;
+    RECT rc = dis->rcItem;
+    bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+    bool disabled = (dis->itemState & ODS_DISABLED) != 0;
+    bool focused = (dis->itemState & ODS_FOCUS) != 0;
+    bool hover = g_hover[h];
+    bool primary = IsPrimary((int)dis->CtlID);
+
+    // Background behind the rounded corners is the card (white).
+    FillRect(dis->hDC, &rc, brushCard);
+
+    using namespace Gdiplus;
+    Graphics g(dis->hDC);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    float x = (float)rc.left + 0.5f, y = (float)rc.top + 0.5f;
+    float w = (float)(rc.right - rc.left) - 1.0f;
+    float hgt = (float)(rc.bottom - rc.top) - 1.0f;
+    float radius = (float)Scale(h, 8);
+    GraphicsPath* p = RoundPath(x, y, w, hgt, radius);
+
+    COLORREF fg;
+    if (primary) {
+        COLORREF top = disabled ? RGB(165, 190, 235)
+                     : pressed ? RGB(32, 96, 212)
+                     : hover   ? RGB(48, 120, 242) : RGB(45, 117, 240);
+        COLORREF bot = disabled ? RGB(175, 200, 240)
+                     : pressed ? RGB(40, 106, 224)
+                     : hover   ? RGB(66, 138, 252) : RGB(58, 130, 246);
+        LinearGradientBrush br(PointF(x, y), PointF(x, y + hgt), C(top), C(bot));
+        g.FillPath(&br, p);
+        fg = RGB(255, 255, 255);
+    } else {
+        COLORREF fill = disabled ? RGB(244, 245, 248)
+                      : pressed ? RGB(230, 232, 238)
+                      : hover   ? RGB(244, 245, 248) : kCard;
+        SolidBrush br(C(fill));
+        g.FillPath(&br, p);
+        Pen pen(C(focused || hover ? RGB(196, 218, 252) : kLine),
+                focused ? 1.6f : 1.0f);
+        g.DrawPath(&pen, p);
+        fg = disabled ? kMuted : kInk;
+    }
+    if (focused && primary) {
+        Pen pen(C(RGB(196, 218, 252)), 1.6f);
+        g.DrawPath(&pen, p);
+    }
+    delete p;
+
+    WCHAR text[128] = { 0 };
+    GetWindowTextW(h, text, ARRAYSIZE(text));
+    SetBkMode(dis->hDC, TRANSPARENT);
+    SetTextColor(dis->hDC, fg);
+    HFONT old = (HFONT)SelectObject(dis->hDC, fontButton);
+    DrawTextW(dis->hDC, text, -1, &rc,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dis->hDC, old);
+}
+
+BOOL CALLBACK ApplyChild(HWND h, LPARAM) {
+    WCHAR cls[64] = { 0 };
+    GetClassNameW(h, cls, ARRAYSIZE(cls));
+    int id = GetDlgCtrlID(h);
+    if (_wcsicmp(cls, L"Button") == 0) {
+        LONG style = GetWindowLong(h, GWL_STYLE);
+        if (style & BS_OWNERDRAW) {
+            SetWindowSubclass(h, ButtonSubclass, 1, 0);
+            SendMessage(h, WM_SETFONT, (WPARAM)fontButton, TRUE);
+        } else { // checkbox
+            SendMessage(h, WM_SETFONT, (WPARAM)fontBody, TRUE);
+        }
+    } else if (_wcsicmp(cls, L"Static") == 0) {
+        HFONT f = fontBody;
+        if (id == IDC_LBL_TITLE) f = fontTitle;
+        else if (id == IDC_LBL_SECTION || id == IDC_LBL_SECTION2 || id == IDC_LBL_SECTION3) f = fontSection;
+        else if (id == IDC_LBL_SUBTITLE || id == IDC_LBL_MUTED_BG ||
+                 id == IDC_LBL_MUTED_CARD || id == IDC_LBL_MUTED_CARD2 || id == IDC_STATIC_STATUS) f = fontMuted;
+        SendMessage(h, WM_SETFONT, (WPARAM)f, TRUE);
+    } else if (_wcsicmp(cls, L"SysListView32") == 0) {
+        SendMessage(h, WM_SETFONT, (WPARAM)fontBody, TRUE);
+        ListView_SetBkColor(h, kCard);
+        ListView_SetTextBkColor(h, kCard);
+        ListView_SetTextColor(h, kInk);
+        HWND hdr = ListView_GetHeader(h);
+        if (hdr) {
+            SendMessage(hdr, WM_SETFONT, (WPARAM)fontHeader, TRUE);
+            LONG hs = GetWindowLong(hdr, GWL_STYLE);
+            SetWindowLong(hdr, GWL_STYLE, hs & ~HDS_HOTTRACK & ~HDS_BUTTONS);
+        }
+    } else if (_wcsicmp(cls, L"Edit") == 0) {
+        SendMessage(h, WM_SETFONT, (WPARAM)fontBody, TRUE);
+    }
+    return TRUE;
+}
+
+void Apply(HWND hDlg) {
+    Init(hDlg);
+    EnumChildWindows(hDlg, ApplyChild, 0);
+}
+
+// Shared WM_CTLCOLOR* handling. Returns TRUE if handled.
+bool CtlColor(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp, INT_PTR& result) {
+    HDC hdc = (HDC)wp;
+    HWND h = (HWND)lp;
+    int id = GetDlgCtrlID(h);
+    if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN) {
+        bool onCard = (id == IDC_LBL_SECTION || id == IDC_LBL_SECTION2 ||
+                       id == IDC_LBL_SECTION3 || id == IDC_LBL_MUTED_CARD ||
+                       id == IDC_LBL_MUTED_CARD2 || id == IDC_STATIC ||
+                       id == IDC_ICON_CARD);
+        bool muted = (id == IDC_LBL_SUBTITLE || id == IDC_LBL_MUTED_BG ||
+                      id == IDC_LBL_MUTED_CARD || id == IDC_LBL_MUTED_CARD2 ||
+                      id == IDC_STATIC_STATUS);
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, muted ? kMuted : kInk);
+        result = (INT_PTR)(onCard ? brushCard : brushBg);
+        return true;
+    }
+    if (msg == WM_CTLCOLOREDIT) {
+        SetTextColor(hdc, kInk);
+        SetBkColor(hdc, kCard);
+        result = (INT_PTR)brushCard;
+        return true;
+    }
+    if (msg == WM_ERASEBKGND) {
+        RECT rc; GetClientRect(hDlg, &rc);
+        FillRect(hdc, &rc, brushBg);
+        result = TRUE;
+        return true;
+    }
+    return false;
+}
+
+// ListView + header custom draw. Returns TRUE if handled (DWLP_MSGRESULT set).
+bool NotifyDraw(HWND hDlg, LPARAM lp) {
+    NMHDR* hdr = (NMHDR*)lp;
+    if (hdr->code != NM_CUSTOMDRAW) return false;
+    WCHAR cls[64] = { 0 };
+    GetClassNameW(hdr->hwndFrom, cls, ARRAYSIZE(cls));
+
+    if (_wcsicmp(cls, L"SysHeader32") == 0) {
+        NMCUSTOMDRAW* cd = (NMCUSTOMDRAW*)lp;
+        if (cd->dwDrawStage == CDDS_PREPAINT) {
+            SetWindowLongPtr(hDlg, DWLP_MSGRESULT, CDRF_NOTIFYITEMDRAW);
+            return true;
+        }
+        if (cd->dwDrawStage == CDDS_ITEMPREPAINT) {
+            RECT rc = cd->rc;
+            HBRUSH b = CreateSolidBrush(kHeaderBg);
+            FillRect(cd->hdc, &rc, b);
+            DeleteObject(b);
+            HPEN pen = CreatePen(PS_SOLID, 1, kLine);
+            HPEN oldPen = (HPEN)SelectObject(cd->hdc, pen);
+            MoveToEx(cd->hdc, rc.left, rc.bottom - 1, NULL);
+            LineTo(cd->hdc, rc.right, rc.bottom - 1);
+            SelectObject(cd->hdc, oldPen);
+            DeleteObject(pen);
+            WCHAR text[128] = { 0 };
+            HDITEM hdi = { 0 };
+            hdi.mask = HDI_TEXT;
+            hdi.pszText = text;
+            hdi.cchTextMax = ARRAYSIZE(text);
+            Header_GetItem(hdr->hwndFrom, (int)cd->dwItemSpec, &hdi);
+            RECT tr = rc;
+            tr.left += Scale(hDlg, 8);
+            SetBkMode(cd->hdc, TRANSPARENT);
+            SetTextColor(cd->hdc, kMuted);
+            HFONT old = (HFONT)SelectObject(cd->hdc, fontHeader);
+            DrawTextW(cd->hdc, text, -1, &tr,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
+                      DT_END_ELLIPSIS);
+            SelectObject(cd->hdc, old);
+            SetWindowLongPtr(hDlg, DWLP_MSGRESULT, CDRF_SKIPDEFAULT);
+            return true;
+        }
+        return false;
+    }
+
+    if (_wcsicmp(cls, L"SysListView32") == 0) {
+        NMLVCUSTOMDRAW* cd = (NMLVCUSTOMDRAW*)lp;
+        DWORD stage = cd->nmcd.dwDrawStage;
+        if (stage == CDDS_PREPAINT) {
+            SetWindowLongPtr(hDlg, DWLP_MSGRESULT, CDRF_NOTIFYITEMDRAW);
+            return true;
+        }
+        if (stage == CDDS_ITEMPREPAINT) {
+            bool sel = ListView_GetItemState(hdr->hwndFrom,
+                           (int)cd->nmcd.dwItemSpec, LVIS_SELECTED) != 0;
+            cd->clrText = kInk;
+            cd->clrTextBk = sel ? kTint
+                          : (cd->nmcd.dwItemSpec % 2 ? kRowAlt : kCard);
+            SetWindowLongPtr(hDlg, DWLP_MSGRESULT, CDRF_NOTIFYSUBITEMDRAW);
+            return true;
+        }
+        if (stage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
+            if (cd->iSubItem == 2) { // Status column (main list only)
+                WCHAR text[64] = { 0 };
+                ListView_GetItemText(hdr->hwndFrom,
+                    (int)cd->nmcd.dwItemSpec, 2, text, ARRAYSIZE(text));
+                if (wcscmp(text, L"Hidden") == 0) cd->clrText = kAccent;
+                else if (wcscmp(text, L"Visible") == 0) cd->clrText = kGood;
+                else if (wcscmp(text, L"Waiting") == 0) cd->clrText = kWarn;
+            }
+            SetWindowLongPtr(hDlg, DWLP_MSGRESULT, CDRF_DODEFAULT);
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace theme
 
 INT_PTR CALLBACK MainDlgProc(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK ProcessDlgProc(HWND, UINT, WPARAM, LPARAM);
@@ -144,10 +502,31 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 
 INT_PTR CALLBACK MainDlgProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
+    {
+        INT_PTR r = 0;
+        if (theme::CtlColor(hDlg, message, wParam, lParam, r)) return r;
+    }
     switch (message)
     {
+    case WM_PAINT:
+    {
+        static const RECT cards[] = {
+            { 12, 48, 418, 198 },   // Registered Windows
+            { 12, 206, 208, 298 },  // Add Window
+            { 216, 206, 418, 298 }, // Manage
+        };
+        theme::PaintCards(hDlg, cards, ARRAYSIZE(cards));
+        return (INT_PTR)TRUE;
+    }
+    case WM_DRAWITEM:
+        theme::DrawButton((DRAWITEMSTRUCT*)lParam);
+        return (INT_PTR)TRUE;
+    case WM_NOTIFY:
+        if (theme::NotifyDraw(hDlg, lParam)) return (INT_PTR)TRUE;
+        break;
     case WM_INITDIALOG:
     {
+        theme::Apply(hDlg);
         HICON hIcon = LoadIcon(g_hInst, MAKEINTRESOURCE(IDI_HIDEPRO));
         SendMessage(hDlg, WM_SETICON, ICON_BIG, (LPARAM)hIcon);
         SendMessage(hDlg, WM_SETICON, ICON_SMALL, (LPARAM)hIcon);
@@ -311,21 +690,21 @@ INT_PTR CALLBACK MainDlgProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lPar
 
 void InitListView(HWND hListView)
 {
-    ListView_SetExtendedListViewStyle(hListView, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+    ListView_SetExtendedListViewStyle(hListView, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
 
     LVCOLUMN lvc = { 0 };
     lvc.mask = LVCF_FMT | LVCF_WIDTH | LVCF_TEXT;
     lvc.fmt = LVCFMT_LEFT;
 
-    lvc.cx = 200;
+    lvc.cx = theme::Scale(hListView, 230);
     lvc.pszText = (LPWSTR)L"Title";
     ListView_InsertColumn(hListView, 0, &lvc);
 
-    lvc.cx = 120;
+    lvc.cx = theme::Scale(hListView, 140);
     lvc.pszText = (LPWSTR)L"Process";
     ListView_InsertColumn(hListView, 1, &lvc);
 
-    lvc.cx = 60;
+    lvc.cx = theme::Scale(hListView, 90);
     lvc.pszText = (LPWSTR)L"Status";
     ListView_InsertColumn(hListView, 2, &lvc);
 }
@@ -912,23 +1291,36 @@ BOOL CALLBACK EnumWindowsProc(HWND hwnd, LPARAM lParam)
 INT_PTR CALLBACK ProcessDlgProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
     static HWND hListView = NULL;
-
+    {
+        INT_PTR r = 0;
+        if (theme::CtlColor(hDlg, message, wParam, lParam, r)) return r;
+    }
     switch (message)
     {
+    case WM_PAINT:
+    {
+        static const RECT cards[] = { { 12, 28, 368, 266 } };
+        theme::PaintCards(hDlg, cards, ARRAYSIZE(cards));
+        return (INT_PTR)TRUE;
+    }
+    case WM_DRAWITEM:
+        theme::DrawButton((DRAWITEMSTRUCT*)lParam);
+        return (INT_PTR)TRUE;
     case WM_INITDIALOG:
     {
+        theme::Apply(hDlg);
         hListView = GetDlgItem(hDlg, IDC_LIST_PROCESS);
-        ListView_SetExtendedListViewStyle(hListView, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+        ListView_SetExtendedListViewStyle(hListView, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
 
         LVCOLUMN lvc = { 0 };
         lvc.mask = LVCF_FMT | LVCF_WIDTH | LVCF_TEXT;
         lvc.fmt = LVCFMT_LEFT;
 
-        lvc.cx = 150;
+        lvc.cx = theme::Scale(hListView, 240);
         lvc.pszText = (LPWSTR)L"Title";
         ListView_InsertColumn(hListView, 0, &lvc);
 
-        lvc.cx = 100;
+        lvc.cx = theme::Scale(hListView, 150);
         lvc.pszText = (LPWSTR)L"Process";
         ListView_InsertColumn(hListView, 1, &lvc);
 
@@ -975,6 +1367,7 @@ INT_PTR CALLBACK ProcessDlgProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM l
         return (INT_PTR)TRUE;
 
     case WM_NOTIFY:
+        if (theme::NotifyDraw(hDlg, lParam)) return (INT_PTR)TRUE;
         if (((LPNMHDR)lParam)->code == NM_DBLCLK && ((LPNMHDR)lParam)->idFrom == IDC_LIST_PROCESS) {
             SendMessage(hDlg, WM_COMMAND, IDOK, 0);
         }
@@ -1012,25 +1405,38 @@ INT_PTR CALLBACK WindowDlgProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lP
 {
     static HWND hListView = NULL;
     static HWND hEdit = NULL;
-
+    {
+        INT_PTR r = 0;
+        if (theme::CtlColor(hDlg, message, wParam, lParam, r)) return r;
+    }
     switch (message)
     {
+    case WM_PAINT:
+    {
+        static const RECT cards[] = { { 12, 54, 388, 280 } };
+        theme::PaintCards(hDlg, cards, ARRAYSIZE(cards));
+        return (INT_PTR)TRUE;
+    }
+    case WM_DRAWITEM:
+        theme::DrawButton((DRAWITEMSTRUCT*)lParam);
+        return (INT_PTR)TRUE;
     case WM_INITDIALOG:
     {
+        theme::Apply(hDlg);
         hListView = GetDlgItem(hDlg, IDC_LIST_ALLWINDOWS);
         hEdit = GetDlgItem(hDlg, IDC_EDIT_FILTER);
 
-        ListView_SetExtendedListViewStyle(hListView, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+        ListView_SetExtendedListViewStyle(hListView, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
 
         LVCOLUMN lvc = { 0 };
         lvc.mask = LVCF_FMT | LVCF_WIDTH | LVCF_TEXT;
         lvc.fmt = LVCFMT_LEFT;
 
-        lvc.cx = 200;
+        lvc.cx = theme::Scale(hListView, 260);
         lvc.pszText = (LPWSTR)L"Title";
         ListView_InsertColumn(hListView, 0, &lvc);
 
-        lvc.cx = 100;
+        lvc.cx = theme::Scale(hListView, 150);
         lvc.pszText = (LPWSTR)L"Process";
         ListView_InsertColumn(hListView, 1, &lvc);
 
@@ -1104,6 +1510,7 @@ INT_PTR CALLBACK WindowDlgProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lP
         return (INT_PTR)TRUE;
 
     case WM_NOTIFY:
+        if (theme::NotifyDraw(hDlg, lParam)) return (INT_PTR)TRUE;
         if (((LPNMHDR)lParam)->code == NM_DBLCLK && ((LPNMHDR)lParam)->idFrom == IDC_LIST_ALLWINDOWS) {
             SendMessage(hDlg, WM_COMMAND, IDOK, 0);
         }
@@ -1114,10 +1521,23 @@ INT_PTR CALLBACK WindowDlgProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lP
 
 INT_PTR CALLBACK AboutProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
-    UNREFERENCED_PARAMETER(lParam);
+    {
+        INT_PTR r = 0;
+        if (theme::CtlColor(hDlg, message, wParam, lParam, r)) return r;
+    }
     switch (message)
     {
+    case WM_PAINT:
+    {
+        static const RECT cards[] = { { 12, 12, 308, 130 } };
+        theme::PaintCards(hDlg, cards, ARRAYSIZE(cards));
+        return (INT_PTR)TRUE;
+    }
+    case WM_DRAWITEM:
+        theme::DrawButton((DRAWITEMSTRUCT*)lParam);
+        return (INT_PTR)TRUE;
     case WM_INITDIALOG:
+        theme::Apply(hDlg);
         return (INT_PTR)TRUE;
 
     case WM_COMMAND:

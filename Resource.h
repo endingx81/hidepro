@@ -45,6 +45,19 @@
 #define IDC_EDIT_FILTER			1031
 #define IDC_BTN_FILTER			1032
 
+
+// tailremote panel style labels
+#define IDC_LBL_TITLE           1040
+#define IDC_LBL_SUBTITLE        1041
+#define IDC_LBL_SECTION         1042
+#define IDC_LBL_MUTED_BG        1043
+#define IDC_LBL_MUTED_CARD      1044
+#define IDC_ICON_BG             1045
+#define IDC_ICON_CARD           1046
+#define IDC_LBL_SECTION2        1047
+#define IDC_LBL_SECTION3        1048
+#define IDC_LBL_MUTED_CARD2     1049
+
 // 트레이 아이콘
 #define WM_TRAYICON				(WM_USER + 1)
 #define ID_TRAYICON				1
