@@ -51,16 +51,16 @@ HideMethod g_currentHideMethod = HIDE_COMBINED;
 // tailremote panel style theme (values sampled from
 // D:\coding\visualstudio\tailremote\windows\panel\PanelRender.cpp /
 // PanelDraw.cpp / PanelDialogs.cpp light theme, read-only reference).
-// bg #FAFAFC, card #FFFFFF, ink #181B21, muted #707681, line #E8EAEE,
+// bg #FFFFFF, card #FFFFFF (border/shadow distinguish cards), ink #181B21, muted #707681, line #E8EAEE,
 // accent #347CF3, primary gradient #2D75F0 -> #3A82F6,
 // hover #3078F2 -> #448AFC, pressed #2060D4 -> #286AE0, tint #ECF3FF.
 // ---------------------------------------------------------------------------
 namespace theme {
-const COLORREF kBg       = RGB(250, 250, 252);
+const COLORREF kBg       = RGB(255, 255, 255);
 const COLORREF kCard     = RGB(255, 255, 255);
 const COLORREF kInk      = RGB(24, 27, 33);
 const COLORREF kMuted    = RGB(112, 118, 129);
-const COLORREF kLine     = RGB(232, 234, 238);
+const COLORREF kLine     = RGB(221, 225, 232);
 const COLORREF kAccent   = RGB(52, 124, 243);
 const COLORREF kTint     = RGB(236, 243, 255);
 const COLORREF kRowAlt   = RGB(248, 249, 251);
@@ -135,16 +135,18 @@ void PaintCards(HWND hDlg, const RECT* cardsDlu, int count) {
     {
         using namespace Gdiplus;
         Graphics g(hdc);
-        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetSmoothingMode(SmoothingModeHighQuality);
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        g.SetCompositingQuality(CompositingQualityHighQuality);
         float radius = (float)Scale(hDlg, 14);
         for (int i = 0; i < count; i++) {
             RECT r = cardsDlu[i];
             MapDialogRect(hDlg, &r);
-            float x = (float)r.left, y = (float)r.top;
-            float w = (float)(r.right - r.left), h = (float)(r.bottom - r.top);
+            float x = (float)r.left + 0.5f, y = (float)r.top + 0.5f;
+            float w = (float)(r.right - r.left) - 1.0f, h = (float)(r.bottom - r.top) - 1.0f;
             // soft shadow
             GraphicsPath* sp = RoundPath(x, y + Scale(hDlg, 2), w, h, radius);
-            SolidBrush sb(C(kShadow));
+            SolidBrush sb(Color(28, 24, 27, 33));
             g.FillPath(&sb, sp);
             delete sp;
             GraphicsPath* p = RoundPath(x, y, w, h, radius);
@@ -202,7 +204,9 @@ void DrawButton(const DRAWITEMSTRUCT* dis) {
 
     using namespace Gdiplus;
     Graphics g(dis->hDC);
-    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetSmoothingMode(SmoothingModeHighQuality);
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    g.SetCompositingQuality(CompositingQualityHighQuality);
     float x = (float)rc.left + 0.5f, y = (float)rc.top + 0.5f;
     float w = (float)(rc.right - rc.left) - 1.0f;
     float hgt = (float)(rc.bottom - rc.top) - 1.0f;
